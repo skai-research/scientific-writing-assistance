@@ -1,0 +1,266 @@
+<!doctype html>
+<html>
+
+<head>
+    <meta charset="utf-8" />
+    <title>Firepad</title>
+    <!-- Firebase -->
+    <script src="https://www.gstatic.com/firebasejs/5.5.4/firebase.js"></script>
+
+    <!-- CodeMirror -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.17.0/codemirror.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.17.0/codemirror.css" />
+
+    <!-- Firepad -->
+    <!-- Configured Firepad hosted by us -->
+    <link rel="stylesheet" href="https://firepad-host.web.app/firepad.css" />
+    <script src="https://firepad-host.web.app/firepad.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <script type="text/javascript" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+
+
+
+    <style>
+        html,
+        body {
+            height: 100%;
+            margin: 0;
+            font-family: Arial, sans-serif;
+        }
+
+        body {
+            display: flex;
+            flex-direction: row;
+        }
+
+        /* Instructions section */
+        #instructions {
+            width: 45%;
+            overflow-y: scroll;
+            background-color: #f9f9f9;
+            border-right: 1px solid #ddd;
+            /* side-by-side border */
+            padding: 20px;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            -moz-user-select: none;
+            -ms-user-select: none;
+        }
+
+        #instructions::-webkit-scrollbar {
+            -webkit-appearance: none;
+            width: 8px;
+        }
+
+        #instructions::-webkit-scrollbar-track {
+            background: #f0f0f0;
+        }
+
+        #instructions::-webkit-scrollbar-thumb {
+            background-color: #bbb;
+            border-radius: 4px;
+        }
+
+        /* Firepad container takes the remaining space */
+        #firepad-container {
+            flex: 1;
+            overflow: hidden;
+        }
+    </style>
+</head>
+
+<body onload="init()">
+    <!-- Instructions Area -->
+    <div id="instructions">
+    </div>
+
+    <!-- Firepad Container -->
+    <div id="firepad-container"></div>
+
+    <script>
+        function init() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const padName = urlParams.get('pad');
+            const padNum = urlParams.get('num');
+
+            // Firebase bucket configuration for storing edit information
+            // Replace this with your firebase bucket configuration
+            const  firebaseConfig = {
+                apiKey: "YOUR_API_KEY",
+                authDomain: "YOUR_DOMAIN",
+                databaseURL: "YOUR_DB_URL",
+                projectId: "YOUR_PROJECT_ID",
+                storageBucket: "YOUR_BUCKET",
+                messagingSenderId: "YOUR_SENDER_ID",
+                appId: "YOUR_APP_ID",
+                measurementId: "YOUR_MEASUREMENT_ID"
+            };
+
+            const app = firebase.initializeApp(firebaseConfig);
+            var firepadRef = getExampleRef();
+
+            var codeMirror = CodeMirror(document.getElementById('firepad-container'), {
+                lineWrapping: true
+            });
+
+            var firepad = Firepad.fromCodeMirror(firepadRef, codeMirror,
+                { richTextToolbar: false, richTextShortcuts: true });
+            
+            // 
+            firepad.on('ready', function () {
+                const params = new URLSearchParams(window.location.search);
+                const version = params.get("version") || "0";
+                const pad = params.get("pad") || "default";
+                const padNum = params.get("num") || "1";
+                if (pad === "") {
+                    pad = "default";
+                }
+
+                getArticlesList((error, articlesMap) => {
+                    if (error) {
+                        console.error("Error fetching articles:", error);
+                        firepad.setHtml('<div class="article-container"><h1>Error</h1><p>Unable to load articles.</p></div>');
+                        return;
+                    }
+
+                    const articleData = articlesMap[version];
+
+                    if (!articleData) {
+                        console.warn(`No content found for version=${version}`);
+                        firepad.setHtml('<div class="article-container"><h1>Invalid Version</h1><p>No matching version found in CSV.</p></div>');
+                        return;
+                    }
+
+                    const instructionsFile = articleData[`html${padNum}`];
+                    const firepadFile = articleData[`abstract${padNum}`];
+
+                    if (!instructionsFile || !firepadFile) {
+                        console.warn(`Missing files for padNum=${padNum}. instructionsFile=${instructionsFile}, firepadFile=${firepadFile}`);
+                        firepad.setHtml('<div class="article-container"><h1>Files Missing</h1><p>Unable to find matching HTML files.</p></div>');
+                        return;
+                    }
+                    // Fill content (excerpt) and abstract 
+                    const instructionsEl = document.getElementById('instructions');
+                    fetch("content/" + instructionsFile)
+                        .then(response => {
+                            if (!response.ok) {
+                                throw new Error(`Could not load ${instructionsFile}: ${response.statusText}`);
+                            }
+                            return response.text();
+                        })
+                        .then(instructionsContent => {
+                            instructionsEl.innerHTML = instructionsContent;
+                        })
+                        .catch(error => {
+                            console.error("Error loading instructions file:", error);
+                        });
+
+                    fetch("abstract/" + firepadFile)
+                        .then(response => {
+                            if (!response.ok) {
+                                throw new Error(`Could not load ${firepadFile}: ${response.statusText}`);
+                            }
+                            return response.text();
+                        })
+                        .then(content => {
+                            if (firepad.isHistoryEmpty()) {
+                                firepad.setHtml(content);
+                            }
+                        })
+                        .catch(error => {
+                            console.error("Error loading Firepad file:", error);
+                        });
+
+                    console.log("Version:", version);
+                    console.log("Pad:", pad);
+                    console.log("PadNum:", padNum);
+                    console.log("Current URL:", window.location.href);
+                });
+            });
+
+
+        }
+        function getExampleRef() {
+            // Get the Firebase database reference
+            var ref = firebase.database().ref();
+
+            // Extract the desired pad name from the URL (using the query parameter `?pad=`)
+            var urlParams = new URLSearchParams(window.location.search);
+            var padName = urlParams.get('pad'); // Looks for `pad=<name>` in the URL
+            if (!padName || padName.trim() === "") {
+                padName = "default";
+            }
+            var padNum = urlParams.get('num');
+
+            if (padName && padNum) {
+                // Use the specified pad name as the Firebase reference
+                ref = ref.child(padName).child(padNum);
+            } else if (padNum) {
+                ref = ref.child('default').child(padNum);
+                console.warn("Missing 'pad' in URL. Using default Firebase reference: /default/1");
+            } else {
+                console.warn("Missing 'pad' and 'num' in URL. Using default Firebase reference: /default/1");
+            }
+
+            if (typeof console !== 'undefined') {
+                console.log('Firebase data: ', ref.toString());
+            }
+            return ref;
+        }
+
+        function getArticlesList(callback) {
+            // Load version content mapping
+            fetch("version_contents.csv")
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error(`Network response was not ok: ${response.statusText}`);
+                    }
+                    return response.text();
+                })
+                .then(csvText => {
+                    Papa.parse(csvText, {
+                        header: true,
+                        skipEmptyLines: true,
+                        complete: function (results) {
+                            const data = results.data;
+                            const errors = results.errors;
+
+                            if (errors.length > 0) {
+                                throw new Error("Error parsing CSV: " + errors[0].message);
+                            }
+
+                            if (!results.meta.fields.includes("version") || !results.meta.fields.includes("html1") || !results.meta.fields.includes("abstract1")) {
+                                throw new Error('CSV is missing required columns like "version", "html1", or "abstract1"');
+                            }
+
+                            // Map CSV rows by version (as string)
+                            const articles = {};
+                            data.forEach(row => {
+                                const versionKey = row.version.trim();
+                                articles[versionKey] = {
+                                    html1: row.html1.trim(),
+                                    abstract1: row.abstract1.trim(),
+                                    html2: row.html2.trim(),
+                                    abstract2: row.abstract2.trim(),
+                                    html3: row.html3.trim(),
+                                    abstract3: row.abstract3.trim()
+                                };
+                            });
+                            callback(null, articles);
+                        },
+                        error: function (err) {
+                            console.error("Parsing error:", err);
+                            callback(err, {});
+                        }
+                    });
+                })
+                .catch(error => {
+                    console.error("Error fetching or parsing the CSV file:", error);
+                    callback(error, {});
+                });
+        }
+    </script>
+</body>
+
+</html>
